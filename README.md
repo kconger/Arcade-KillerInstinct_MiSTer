@@ -23,6 +23,8 @@ implements:
 - Controls, Coin, Start, Service, Test and Pause
 - Game DIP switches.
 - Native/60 Hz CRT timing modes.
+- CRT Adjust: H-Size, H-Position, V-Size and V-Shift for the analog output and
+  direct video.
 - Original/Wide Screen aspect ratios
 - Horizontal Crop; KI1 2 pixels & KI2 8 pixels
 - Core Pause
@@ -64,6 +66,8 @@ VR4300 CPU adapted from the [N64](https://github.com/MiSTer-devel/N64_MiSTer) Mi
 `adsp2105.sv` and `dcs_mem.sv` adapted from the [Wolf Unit](https://github.com/blahm1d/wolf-unit) MiSTer core
 
 `joy_db15.sv` adapted from the [Arcade-IremM72_MiSTer](https://github.com/MiSTer-devel/Arcade-IremM72_MiSTer) MiSTer core
+
+CRT Adjust adapted from [MiSTer-CRT-Adjust](https://github.com/rmonic79/MiSTer-CRT-Adjust) by rmonic79
 
 [MAME](https://github.com/mamedev/mame) kinst driver as a reference
 

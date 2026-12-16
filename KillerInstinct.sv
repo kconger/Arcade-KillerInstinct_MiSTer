@@ -126,6 +126,12 @@ localparam CONF_STR = {
 	"P1O1,Aspect Ratio,Original,Wide Screen;",
 	"P1O2,Video Timing,Native,60Hz CRT;",
 	"P1OD,Crop,On,Off;",
+	"P1-;",
+	"P1O[101],CRT Adjust,Off,On;",
+	"H2P1O[100:96],CRT H-Size,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"H2P1O[84:79],CRT H-Position,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,+16,+17,+18,+19,+20,+21,+22,+23,+24,+25,+26,+27,+28,+29,+30,+31,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"H2P1O[73:69],CRT V-Size,0,+1,+2,+3,+4,+5,+6,+7,+8,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
+	"H2P1O[78:74],CRT V-Shift,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;",
 	"-;",
 	"O8,OSD Pause,Off,On;",
 	"-;",
@@ -147,6 +153,7 @@ wire [31:0] joystick_0;
 wire [31:0] joystick_1;
 wire [10:0] ps2_key;
 wire forced_scandoubler;
+wire shown_60hz;
 wire ioctl_download;
 wire ioctl_wr;
 wire [15:0] ioctl_index;
@@ -234,9 +241,11 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
 	.status(status),
 	.status_in(status),
 	.status_set(1'b0),
-	.status_menumask({14'b0, game_ki2, 1'b1}),
+	// H2 hides the CRT Adjust amounts while CRT Adjust is Off.
+	.status_menumask({13'b0, ~status[101], game_ki2, 1'b1}),
 	.video_rotated(1'b0),
-	.new_vmode(1'b0),
+	// The picture's size is the same in both video timings.
+	.new_vmode(shown_60hz),
 	.ioctl_download(ioctl_download),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_index(ioctl_index),
@@ -358,12 +367,12 @@ wire        native_frame_start;
 // whatever phase the timing is in, as it would on the board.
 wire video_reset = ~pll_locked;
 
-// Keep the original generator running in both modes. Its CE_PIXEL is the
+// Keep the original generator running in both modes. Its ce_pixel is the
 // common 6.25 MHz pixel strobe. The alternate counters below step on its
-// advance output instead - the clock before CE_PIXEL, whose edge steps the
+// advance output instead - the clock before ce_pixel, whose edge steps the
 // generator's own counters - so h_count and v_count change on the same edge in
 // either mode. ki_framebuffer issues the next column's line-buffer read in
-// that clock, so counters stepping on CE_PIXEL, a clock later, would show
+// that clock, so counters stepping on ce_pixel, a clock later, would show
 // pixel N+1 in column N.
 ki_video_timing #(.CLOCK_DIVIDE(8)) video_timing
 (
@@ -440,12 +449,16 @@ wire [9:0] crop_left  = game_ki2 ? 10'd8   : 10'd2;
 wire [9:0] crop_right = game_ki2 ? 10'd312 : 10'd318;
 wire crop_de = !crop || ((h_count >= crop_left) && (h_count < crop_right));
 
-assign CE_PIXEL = native_ce_pixel;
+// The video before CRT Adjust, which leaves it unchanged while Off.
+wire video_de;
+wire video_hs;
+wire video_vs;
+
 assign h_count = crt_60hz ? crt_h_count : native_h_count;
 assign v_count = crt_60hz ? crt_v_count : native_v_count;
-assign VGA_DE = (crt_60hz ? crt_de : native_de) && crop_de;
-assign VGA_HS = crt_60hz ? crt_hs : native_hs;
-assign VGA_VS = crt_60hz ? crt_vs : native_vs;
+assign video_de = (crt_60hz ? crt_de : native_de) && crop_de;
+assign video_hs = crt_60hz ? crt_hs : native_hs;
+assign video_vs = crt_60hz ? crt_vs : native_vs;
 assign vblank = crt_60hz ? crt_vblank : native_vblank;
 assign frame_start = crt_60hz ? crt_frame_start : native_frame_start;
 
@@ -895,7 +908,7 @@ ki_framebuffer framebuffer
 (
 	.clk(clk_core),
 	.reset(core_reset),
-	.ce_pixel(CE_PIXEL),
+	.ce_pixel(native_ce_pixel),
 	.advance(native_advance),
 	.h_count(h_count),
 	.v_count(v_count),
@@ -1005,17 +1018,55 @@ always @(*) begin
 	red = 8'h00;
 	green = 8'h00;
 	blue = 8'h00;
-	if(VGA_DE && !video_blank) begin
+	if(video_de && !video_blank) begin
 		red = framebuffer_red;
 		green = framebuffer_green;
 		blue = framebuffer_blue;
 	end
 end
 
+// CRT Adjust (Video Settings) resizes and moves the picture for a CRT on the
+// analog output; rtl/ki_crt_adjust.sv says how. Off, every output below is the
+// video above. Its menu items list the amounts from 0 up and then the negative
+// ones, which makes an item's number two's complement; but V-Size stops at +8,
+// so its item 9 is -16 and item 24 is -1.
+wire [4:0] v_size_item = status[73:69];
+wire [4:0] v_size = (v_size_item > 5'd8) ? v_size_item + 5'd7 : v_size_item;
+
+ki_crt_adjust #(
+	.H_TOTAL_60HZ(CRT_H_TOTAL),
+	.V_TOTAL_60HZ(CRT_V_TOTAL),
+	.V_SYNC_START_60HZ(CRT_V_ACTIVE + CRT_V_FP)
+) crt_adjust_out
+(
+	.clk(clk_core),
+	.ce_pixel(native_ce_pixel),
+	.h_count(h_count),
+	.v_count(v_count),
+	.crt_60hz(crt_60hz),
+	.crop(crop ? crop_left[3:0] : 4'd0),
+	.enable(status[101]),
+	.h_size(status[100:96]),
+	.h_position(status[84:79]),
+	.v_size(v_size),
+	.v_shift(status[78:74]),
+	.r_in(red),
+	.g_in(green),
+	.b_in(blue),
+	.hsync_n_in(video_hs),
+	.vsync_n_in(video_vs),
+	.de_in(video_de),
+	.ce_out(CE_PIXEL),
+	.r_out(VGA_R),
+	.g_out(VGA_G),
+	.b_out(VGA_B),
+	.hsync_n_out(VGA_HS),
+	.vsync_n_out(VGA_VS),
+	.de_out(VGA_DE),
+	.shown_60hz(shown_60hz)
+);
+
 assign CLK_VIDEO = clk_core;
-assign VGA_R = red;
-assign VGA_G = green;
-assign VGA_B = blue;
 // Original uses square pixels: KI1 cropped is 316 x 240 (79:60),
 // KI2 cropped is 304 x 240 (19:15), and uncropped is 320 x 240 (4:3).
 // Wide Screen fills 16:9 with whatever is active.
